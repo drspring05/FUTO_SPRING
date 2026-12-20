@@ -475,6 +475,15 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
             }
         }
 
+        updateHardwareKeyboardBarMode()
+        launchJob {
+            getSettingFlow(HideKeyboardWhenHardKeyboardConnected).collect {
+                withContext(Dispatchers.Main) {
+                    updateHardwareKeyboardBarMode()
+                }
+            }
+        }
+
         launchJob {
             dataStore.data.collect {
                 CrashLoggingApplication.logPreferences(it)
@@ -536,6 +545,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         updateNavigationBarVisibility()
         latinIMELegacy.onConfigurationChanged(newConfig)
         super.onConfigurationChanged(newConfig)
+        updateHardwareKeyboardBarMode()
         uixManager.updateLocaleOnCfgChanged()
     }
 
@@ -565,7 +575,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
 
     private var inputViewHeight: Int = -1
 
-    fun getInputViewHeight(): Int = inputViewHeight
+    fun getInputViewHeight(): Int = if (inputViewHeight > 0) inputViewHeight else (size.value?.height ?: 0)
     fun getViewHeight(): Int = composeView?.height ?: resources.displayMetrics.heightPixels
     fun getViewWidth(): Int = composeView?.width ?: resources.displayMetrics.widthPixels
 
@@ -628,6 +638,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        updateHardwareKeyboardBarMode()
         latinIMELegacy.onStartInput(attribute, restarting)
         uixManager.inputStarted(attribute)
         //imeManager.onStartInput() // TODO: Is this call needed or not?
@@ -635,6 +646,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        updateHardwareKeyboardBarMode()
         onSizeMaybeUpdated()
         imeManager.onStartInput()
         latinIMELegacy.onStartInputView(info, restarting)
@@ -662,6 +674,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
 
     override fun onWindowShown() {
         super.onWindowShown()
+        updateHardwareKeyboardBarMode()
         latinIMELegacy.onWindowShown()
         updateColorsIfDynamicChanged()
     }
@@ -734,10 +747,12 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         }
 
         val viewHeight = composeView!!.height
-        val size = size.value ?: return
+        val isHardwareBarMode = isHardwareKeyboardBarMode.value
+        val size = size.value
+        if (size == null && !isHardwareBarMode) return
         latinIMELegacy.setInsets(outInsets!!.apply {
-            when(size) {
-                is FloatingKeyboardSize -> {
+            when {
+                !isHardwareBarMode && size is FloatingKeyboardSize -> {
                     val bottomInset = getNavigationBarBottomInset(composeView!!)
                     val height = uixManager.touchableHeight
 
@@ -757,8 +772,12 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
                     val touchableHeight = uixManager.touchableHeight
                     val topInset = if(touchableHeight < 1 || touchableHeight >= viewHeight - 1) {
                         val actionBarHeight = sizingCalculator.calculateTotalActionBarHeightPx()
-
-                        viewHeight - size.height - actionBarHeight
+                        if (isHardwareBarMode) {
+                            val bottomInset = getNavigationBarBottomInset(composeView!!)
+                            viewHeight - actionBarHeight - bottomInset
+                        } else {
+                            viewHeight - size!!.height - actionBarHeight
+                        }
                     } else {
                         viewHeight - touchableHeight
                     }
@@ -782,10 +801,21 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         ) || super.onShowInputRequested(flags, configChange)
     }
 
+    val isHardwareKeyboardBarMode = mutableStateOf(false)
+
+    private fun computeHardwareKeyboardBarMode(): Boolean {
+        return getSetting(HideKeyboardWhenHardKeyboardConnected)
+                && !super.onEvaluateInputViewShown()
+                && !latinIMELegacy.onEvaluateInputViewShown()
+    }
+
+    internal fun updateHardwareKeyboardBarMode() {
+        isHardwareKeyboardBarMode.value = computeHardwareKeyboardBarMode()
+    }
+
     override fun onEvaluateInputViewShown(): Boolean {
-        return latinIMELegacy.onEvaluateInputViewShown()
-                || super.onEvaluateInputViewShown()
-                || !getSetting(HideKeyboardWhenHardKeyboardConnected)
+        updateHardwareKeyboardBarMode()
+        return true
     }
 
     override fun onEvaluateFullscreenMode(): Boolean {
@@ -810,7 +840,36 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
     /** Original key codes of remapped keys consumed by the keyboard itself */
     private val consumedRemappedKeys = HashSet<Int>()
 
+    /** Original key codes of hardware suggestion shortcut keys (Alt+1/2/3) consumed on key down */
+    private val consumedSuggestionShortcutKeys = HashSet<Int>()
+
+    private fun getHardwareSuggestionShortcutSlot(keyCode: Int, event: KeyEvent): Int? {
+        if (!event.isAltPressed || event.isCtrlPressed || event.isMetaPressed) {
+            return null
+        }
+        return when (keyCode) {
+            KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> 0
+            KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> 1
+            KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> 2
+            else -> null
+        }
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event != null && isHardwareKeyboardBarMode.value && isInputViewShown) {
+            val suggestionSlot = getHardwareSuggestionShortcutSlot(keyCode, event)
+            if (suggestionSlot != null) {
+                if (event.repeatCount == 0) {
+                    if (uixManager.pickHardwareSuggestion(suggestionSlot)) {
+                        consumedSuggestionShortcutKeys.add(keyCode)
+                        return true
+                    }
+                } else if (consumedSuggestionShortcutKeys.contains(keyCode)) {
+                    return true
+                }
+            }
+        }
+
         val remaps = physicalKeyRemaps
         if (event == null || remaps.isEmpty()) {
             return latinIMELegacy.onKeyDown(keyCode, event) || super.onKeyDown(keyCode, event)
@@ -848,6 +907,10 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (event == null) {
             return latinIMELegacy.onKeyUp(keyCode, event) || super.onKeyUp(keyCode, event)
+        }
+
+        if (consumedSuggestionShortcutKeys.remove(keyCode)) {
+            return true
         }
 
         val forwardedTarget = forwardedRemappedKeys.remove(keyCode)
