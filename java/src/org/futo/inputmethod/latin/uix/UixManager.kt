@@ -110,6 +110,7 @@ import org.futo.inputmethod.event.Event
 import org.futo.inputmethod.latin.ATLCompat
 import org.futo.inputmethod.latin.AudioAndHapticFeedbackManager
 import org.futo.inputmethod.latin.BuildConfig
+import org.futo.inputmethod.latin.DisplayTop4Setting
 import org.futo.inputmethod.latin.FoldingOptions
 import org.futo.inputmethod.latin.LanguageSwitcherDialog
 import org.futo.inputmethod.latin.LatinIME
@@ -128,6 +129,7 @@ import org.futo.inputmethod.latin.uix.actions.BugViewerAction
 import org.futo.inputmethod.latin.uix.actions.BugViewerState
 import org.futo.inputmethod.latin.uix.actions.KeyboardModeAction
 import org.futo.inputmethod.latin.uix.actions.PersistentEmojiState
+import org.futo.inputmethod.latin.uix.actions.VoiceInputAction
 import org.futo.inputmethod.latin.uix.actions.keyCode
 import org.futo.inputmethod.latin.uix.actions.keyCodeAlt
 import org.futo.inputmethod.latin.uix.resizing.KeyboardResizers
@@ -1023,7 +1025,12 @@ class UixManager(private val latinIME: LatinIME) {
     ) = with(LocalDensity.current) {
 
         Box(modifier
-            .onSizeChanged { measuredTouchableHeight = it.height }
+            .onSizeChanged {
+                if (measuredTouchableHeight != it.height) {
+                    measuredTouchableHeight = it.height
+                    composeView?.requestLayout()
+                }
+            }
             .requiredWidth(requiredWidthPx.toDp())
             .absolutePadding(
                 //top = padding.top.toDp().coerceAtLeast(0.dp),
@@ -1232,15 +1239,28 @@ class UixManager(private val latinIME: LatinIME) {
 
     @Composable
     fun KeyboardWindowSelector(content: @Composable BoxScope.(actionBarGap: Dp) -> Unit) {
+        val isHardwareBarMode = latinIME.isHardwareKeyboardBarMode.value
         val size = latinIME.size.value
-        when(size) {
-            is FloatingKeyboardSize -> FloatingKeyboardWindow(size, content)
+        when {
+            isHardwareBarMode && (size == null || size is FloatingKeyboardSize || size is OneHandedKeyboardSize) -> {
+                OffsetPositioner(Offset.Zero) {
+                    KeyboardSurface(
+                        requiredWidthPx = latinIME.getViewWidth(),
+                        backgroundColor = latinIME.keyboardColor,
+                        padding = Rect()
+                    ) {
+                        content(0.dp)
+                    }
+                }
+            }
 
-            is OneHandedKeyboardSize,
-            is RegularKeyboardSize,
-            is SplitKeyboardSize -> NonFloatingKeyboardWindow(size, content)
+            size is FloatingKeyboardSize -> FloatingKeyboardWindow(size, content)
 
-            null -> return
+            size is OneHandedKeyboardSize ||
+            size is RegularKeyboardSize ||
+            size is SplitKeyboardSize -> NonFloatingKeyboardWindow(size, content)
+
+            else -> return
         }
     }
 
@@ -1283,11 +1303,14 @@ class UixManager(private val latinIME: LatinIME) {
             TutorialArrow()
 
             KeyboardWindowSelector { gap ->
+                val isHardwareBarMode = latinIME.isHardwareKeyboardBarMode.value
+                val view = LocalView.current
                 Column {
                     Box(Modifier.onGloballyPositioned { floatingPreeditPosition.value = it })
                     // TODO: Refactor how we handle expandable suggestions here to not be a mess
                     val needToUseExpandableSuggestionUi =
-                        expandableSuggestionCfg.value.useExpandableUi && suggestedWords.value?.size()?.equals(0) != true
+                        !isHardwareBarMode
+                                && expandableSuggestionCfg.value.useExpandableUi && suggestedWords.value?.size()?.equals(0) != true
                                 && mainKeyboardHidden.value == false
                                 && (quickClipState.value == null || inlineStuffHiddenByTyping.value)
                                 && currentNotice.value == null
@@ -1298,16 +1321,28 @@ class UixManager(private val latinIME: LatinIME) {
                             needToUseExpandableSuggestionUi
                         )
 
+                        isHardwareBarMode -> HardwareKeyboardSuggestionBar(
+                            words = if (shouldShowSuggestionStrip.value) suggestedWords.value else null,
+                            suggestionStripListener = suggestionStripListener,
+                            onVoiceInputClick = {
+                                keyboardManagerForAction.performHapticAndAudioFeedback(
+                                    Constants.CODE_TAB,
+                                    view
+                                )
+                                onActionActivated(VoiceInputAction)
+                            }
+                        )
+
                         else -> MainKeyboardViewWithActionBar(
                             needToUseExpandableSuggestionUi
                         )
                     }
 
-                    if(!needToUseExpandableSuggestionUi) {
+                    if(!needToUseExpandableSuggestionUi && !isHardwareBarMode) {
                         Spacer(modifier = Modifier.height(gap))
                     }
 
-                    val kbHeight = remember { mutableIntStateOf(latinIME.size.value!!.height) }
+                    val kbHeight = remember { mutableIntStateOf(latinIME.size.value?.height ?: 0) }
                     val keyboardViewOffset = remember(needToUseExpandableSuggestionUi) { mutableIntStateOf(0) }
                     Box(Modifier.let {
                         if(needToUseExpandableSuggestionUi) {
@@ -1340,15 +1375,15 @@ class UixManager(private val latinIME: LatinIME) {
                                     if (it > 0) {
                                         it
                                     } else {
-                                        latinIME.size.value!!.height
+                                        latinIME.size.value?.height ?: 0
                                     }
                                 }
                             }
                             .absoluteOffset { IntOffset(0, keyboardViewOffset.intValue) },
-                            hidden = mainKeyboardHidden.value)
+                            hidden = mainKeyboardHidden.value || isHardwareBarMode)
                     }
 
-                    if(latinIME.size.value !is FloatingKeyboardSize) {
+                    if(isHardwareBarMode || latinIME.size.value !is FloatingKeyboardSize) {
                         Spacer(Modifier.height(navBarHeight()))
                     }
                 }
@@ -1477,6 +1512,19 @@ class UixManager(private val latinIME: LatinIME) {
             }
             numSuggestionsSinceNotice += 1
         }
+    }
+
+    fun pickHardwareSuggestion(slotIndex: Int): Boolean {
+        if (currWindowActionWindow.value != null) return false
+        if (!shouldShowSuggestionStrip.value) return false
+        val words = suggestedWords.value ?: return false
+        val displayed = getDisplayedSuggestions(
+            words = words,
+            swipeTailRemovePrimarySuggestion = latinIME.getSetting(DisplayTop4Setting)
+        )
+        val word = displayed.getOrNull(slotIndex) ?: return false
+        suggestionStripListener.pickSuggestionManually(word)
+        return true
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
