@@ -132,11 +132,17 @@ abstract class ActionWindow {
     open val fixedWindowHeight: Dp?
         get() = null
 
+    open val supportsCompactHardwareBar: Boolean
+        get() = false
+
     @Composable
     abstract fun windowName(): String
 
     @Composable
     abstract fun WindowContents(keyboardShown: Boolean)
+
+    @Composable
+    open fun CompactHardwareBarContents(onBack: () -> Unit) { }
 
     @Composable
     open fun WindowTitleBar(rowScope: RowScope) {

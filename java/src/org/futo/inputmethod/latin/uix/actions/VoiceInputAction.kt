@@ -4,8 +4,13 @@ import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
@@ -14,10 +19,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -35,6 +42,7 @@ import org.futo.inputmethod.latin.uix.CloseResult
 import org.futo.inputmethod.latin.uix.DISALLOW_SYMBOLS
 import org.futo.inputmethod.latin.uix.ENABLE_SOUND
 import org.futo.inputmethod.latin.uix.KeyboardManagerForAction
+import org.futo.inputmethod.latin.uix.LocalKeyboardScheme
 import org.futo.inputmethod.latin.uix.PREFER_BLUETOOTH
 import org.futo.inputmethod.latin.uix.PersistentActionState
 import org.futo.inputmethod.latin.uix.ResourceHelper
@@ -42,6 +50,7 @@ import org.futo.inputmethod.latin.uix.USE_PERSONAL_DICT
 import org.futo.inputmethod.latin.uix.USE_VAD_AUTOSTOP
 import org.futo.inputmethod.latin.uix.VERBOSE_PROGRESS
 import org.futo.inputmethod.latin.uix.getSetting
+import org.futo.inputmethod.latin.uix.safeKeyboardPadding
 import org.futo.inputmethod.latin.uix.setSetting
 import org.futo.inputmethod.latin.uix.settings.SettingsActivity
 import org.futo.inputmethod.latin.uix.utils.ModelOutputSanitizer
@@ -201,6 +210,9 @@ private class VoiceInputActionWindow(
         NoModelInstalled(locales.firstOrNull() ?: Locale.ROOT)
     }
 
+    override val supportsCompactHardwareBar: Boolean
+        get() = true
+
     @Composable
     override fun windowName(): String {
         return stringResource(R.string.action_voice_input_title)
@@ -224,6 +236,68 @@ private class VoiceInputActionWindow(
                 when {
                     modelException.value != null -> ModelDownloader(modelException.value!!)
                     recognizerView.value != null -> recognizerView.value!!.Content()
+                }
+            }
+        }
+    }
+
+    @Composable
+    override fun CompactHardwareBarContents(onBack: () -> Unit) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeKeyboardPadding(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .width(44.dp)
+                    .fillMaxHeight()
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.arrow_left_26),
+                    contentDescription = stringResource(R.string.keyboard_actionbar_return_from_action_window_talkback),
+                    tint = LocalKeyboardScheme.current.onBackground
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1.0f)
+                    .fillMaxHeight()
+                    .clickable(
+                        enabled = true,
+                        onClickLabel = null,
+                        onClick = { recognizerView.value?.finish() },
+                        role = null,
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    )
+                    .semantics(mergeDescendants = true) {
+                        traversalIndex = -1.0f
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    modelException.value != null -> {
+                        val locale = locales.firstOrNull() ?: Locale.ROOT
+                        Text(
+                            text = stringResource(
+                                R.string.action_voice_input_no_model_for_language_x_installed,
+                                locale.getDisplayName(locale)
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = LocalKeyboardScheme.current.onSurface,
+                            modifier = Modifier
+                                .clickable {
+                                    context.openURI("https://keyboard.futo.tech/voice-input-models", true)
+                                }
+                                .padding(horizontal = 8.dp)
+                        )
+                    }
+                    recognizerView.value != null -> recognizerView.value!!.CompactContent()
                 }
             }
         }
@@ -291,6 +365,9 @@ private class VoiceInputActionWindow(
 }
 
 private class VoiceInputNoModelWindow(val locale: Locale) : ActionWindow() {
+    override val supportsCompactHardwareBar: Boolean
+        get() = true
+
     @Composable
     override fun windowName(): String {
         return stringResource(R.string.action_voice_input_title)
@@ -299,6 +376,50 @@ private class VoiceInputNoModelWindow(val locale: Locale) : ActionWindow() {
     @Composable
     override fun WindowContents(keyboardShown: Boolean) {
         NoModelInstalled(locale)
+    }
+
+    @Composable
+    override fun CompactHardwareBarContents(onBack: () -> Unit) {
+        val context = LocalContext.current
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeKeyboardPadding(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .width(44.dp)
+                    .fillMaxHeight()
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.arrow_left_26),
+                    contentDescription = stringResource(R.string.keyboard_actionbar_return_from_action_window_talkback),
+                    tint = LocalKeyboardScheme.current.onBackground
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1.0f)
+                    .fillMaxHeight()
+                    .clickable {
+                        context.openURI("https://keyboard.futo.tech/voice-input-models", true)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.action_voice_input_no_model_for_language_x_installed,
+                        locale.getDisplayName(locale)
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = LocalKeyboardScheme.current.onSurface,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+        }
     }
 }
 

@@ -1,12 +1,23 @@
 package org.futo.voiceinput.shared
 
 import android.content.Context
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableFloatStateOf
@@ -14,8 +25,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.LifecycleCoroutineScope
 import org.futo.voiceinput.shared.types.AudioRecognizerListener
@@ -27,6 +48,7 @@ import org.futo.voiceinput.shared.ui.MicrophoneDeviceState
 import org.futo.voiceinput.shared.ui.PartialDecodingResult
 import org.futo.voiceinput.shared.ui.RecognizeLoadingCircle
 import org.futo.voiceinput.shared.ui.RecognizeMicError
+import org.futo.voiceinput.shared.ui.animateValueChanges
 import org.futo.voiceinput.shared.whisper.DecodingConfiguration
 import org.futo.voiceinput.shared.whisper.ModelManager
 import org.futo.voiceinput.shared.whisper.MultiModelRunConfiguration
@@ -146,6 +168,170 @@ class RecognizerView(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(8.dp), textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun CompactContent() {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when (currentViewState.value) {
+                CurrentView.LoadingCircle -> {
+                    Row(
+                        modifier = Modifier.weight(1.0f),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = loadingCircleText.value,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                CurrentView.PartialDecodingResult -> {
+                    Row(
+                        modifier = Modifier.weight(1.0f),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = partialDecodingText.value,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                CurrentView.InnerRecognize -> {
+                    val radius = animateValueChanges(magnitudeState.floatValue, 100)
+                    val bubbleColor = MaterialTheme.colorScheme.primaryContainer
+                    val baseRadiusPx = with(LocalDensity.current) { 12.dp.toPx() }
+                    val statusText = when (statusState.value) {
+                        MagnitudeState.NOT_TALKED_YET -> stringResource(R.string.try_saying_something)
+                        MagnitudeState.MIC_MAY_BE_BLOCKED -> stringResource(R.string.no_audio_detected_is_your_microphone_blocked)
+                        MagnitudeState.TALKING -> stringResource(R.string.listening)
+                    }
+
+                    Row(
+                        modifier = Modifier.weight(1.0f),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clipToBounds(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val drawRadius = (baseRadiusPx * (0.85f + radius * 0.7f))
+                                    .coerceAtMost(size.minDimension / 2f)
+                                drawCircle(color = bubbleColor, radius = drawRadius)
+                            }
+                            Icon(
+                                painter = painterResource(R.drawable.mic_2_),
+                                contentDescription = stringResource(R.string.stop_recording),
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = statusText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    val device = currentDeviceState.value
+                    if (device.bluetoothAvailable) {
+                        val bluetoothColor = MaterialTheme.colorScheme.primary
+                        val iconColor = if (device.bluetoothActive) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                        IconButton(
+                            onClick = { device.setBluetooth(!device.bluetoothActive) },
+                            modifier = Modifier
+                                .width(40.dp)
+                                .fillMaxHeight()
+                                .drawBehind {
+                                    val r = size.height / 5.0f
+                                    drawRoundRect(
+                                        bluetoothColor,
+                                        topLeft = Offset(size.width * 0.15f, size.height * 0.15f),
+                                        size = Size(size.width * 0.7f, size.height * 0.7f),
+                                        cornerRadius = CornerRadius(r, r),
+                                        style = if (device.bluetoothActive) Fill else Stroke(width = 3.0f)
+                                    )
+                                }
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.bluetooth),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = iconColor
+                            )
+                        }
+                    }
+                }
+
+                CurrentView.PermissionError -> {
+                    Box(
+                        modifier = Modifier
+                            .weight(1.0f)
+                            .fillMaxHeight()
+                            .clickable { recognizer.openPermissionSettings() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.grant_microphone_permission_to_use_voice_input),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                CurrentView.ModelError -> {
+                    Box(
+                        modifier = Modifier
+                            .weight(1.0f)
+                            .fillMaxHeight()
+                            .clickable { listener.openSettings() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.model_load_error),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
