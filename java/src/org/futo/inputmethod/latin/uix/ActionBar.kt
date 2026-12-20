@@ -123,6 +123,7 @@ import org.futo.inputmethod.latin.suggestions.SuggestionStripViewListener
 import org.futo.inputmethod.latin.uix.actions.FavoriteActions
 import org.futo.inputmethod.latin.uix.actions.MoreActionsAction
 import org.futo.inputmethod.latin.uix.actions.PinnedActions
+import org.futo.inputmethod.latin.uix.actions.VoiceInputAction
 import org.futo.inputmethod.latin.uix.actions.toActionList
 import org.futo.inputmethod.latin.uix.settings.useDataStore
 import org.futo.inputmethod.latin.uix.settings.useDataStoreValue
@@ -293,7 +294,7 @@ fun TextStyle.withCustomFont(orDefault: FontFamily? = null): TextStyle {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun RowScope.SuggestionItem(words: SuggestedWords, idx: Int, isPrimary: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, forcePrimary: Boolean, isEmoji: Boolean) {
+fun RowScope.SuggestionItem(words: SuggestedWords, idx: Int, isPrimary: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, forcePrimary: Boolean, isEmoji: Boolean, shortcutBadge: String? = null) {
     val wordInfo = words.getInfoOrNull(idx)
     val isVerbatim = wordInfo?.kind == KIND_TYPED
     val word = wordInfo?.mWord
@@ -357,6 +358,18 @@ fun RowScope.SuggestionItem(words: SuggestedWords, idx: Int, isPrimary: Boolean,
     ) {
         CompositionLocalProvider(LocalContentColor provides color) {
             if (word != null) {
+                if (shortcutBadge != null) {
+                    Text(
+                        text = shortcutBadge,
+                        style = TextStyle(
+                            fontSize = 10.sp,
+                            color = LocalKeyboardScheme.current.onSurfaceVariant.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 4.dp, top = 2.dp)
+                    )
+                }
                 val modifier = Modifier
                     .align(Center)
                     .padding(2.dp)
@@ -476,16 +489,71 @@ fun makeSuggestionLayout(words: SuggestedWords, blacklist: SuggestionBlacklist?,
     )
 }
 
-@Composable
-fun RowScope.SuggestionItems(words: SuggestedWords, onClick: (i: Int) -> Unit, onLongClick: (i: Int) -> Unit) {
+fun getDisplayedSuggestions(
+    words: SuggestedWords,
+    swipeTailRemovePrimarySuggestion: Boolean
+): List<SuggestedWordInfo?> {
     val layout = makeSuggestionLayout(
         words = words,
         blacklist = null,
-        swipeTailRemovePrimarySuggestion = useDataStoreValue(DisplayTop4Setting)
+        swipeTailRemovePrimarySuggestion = swipeTailRemovePrimarySuggestion
     )
 
-    val suggestionItem = @Composable { suggestion: SuggestedWordInfo? ->
-        if(suggestion != null) {
+    return when {
+        layout.isGestureBatch ||
+                (layout.emojiMatches.isEmpty() && layout.presentableSuggestions.size <= 1) ->
+            listOf(layout.presentableSuggestions.firstOrNull())
+
+        layout.autocorrectMatch != null -> {
+            var supplementalSuggestionIndex = 0
+            val left = if (layout.emojiMatches.isEmpty()) {
+                layout.sortedMatches.getOrNull(supplementalSuggestionIndex++)
+            } else {
+                layout.emojiMatches[0]
+            }
+            val center = layout.autocorrectMatch
+            val right = if (layout.verbatimWord != null && layout.verbatimWord.mWord != layout.autocorrectMatch.mWord) {
+                layout.verbatimWord
+            } else {
+                layout.sortedMatches.getOrNull(supplementalSuggestionIndex)
+            }
+            listOf(left, center, right)
+        }
+
+        else -> {
+            var supplementalSuggestionIndex = 1
+            val left = if (layout.emojiMatches.isEmpty()) {
+                layout.sortedMatches.getOrNull(supplementalSuggestionIndex++)
+            } else {
+                layout.emojiMatches[0]
+            }
+            val center = layout.sortedMatches.getOrNull(0)
+            val right = layout.sortedMatches.getOrNull(supplementalSuggestionIndex)
+            listOf(left, center, right)
+        }
+    }
+}
+
+@Composable
+fun RowScope.SuggestionItems(
+    words: SuggestedWords,
+    onClick: (i: Int) -> Unit,
+    onLongClick: (i: Int) -> Unit,
+    showShortcutBadges: Boolean = false
+) {
+    val swipeTailRemovePrimarySuggestion = useDataStoreValue(DisplayTop4Setting)
+    val layout = makeSuggestionLayout(
+        words = words,
+        blacklist = null,
+        swipeTailRemovePrimarySuggestion = swipeTailRemovePrimarySuggestion
+    )
+    val displayed = getDisplayedSuggestions(words, swipeTailRemovePrimarySuggestion)
+
+    displayed.forEachIndexed { slotIndex, suggestion ->
+        if (slotIndex > 0) {
+            SuggestionSeparator()
+        }
+        if (suggestion != null) {
             val idx = words.indexOf(suggestion)
             SuggestionItem(
                 words,
@@ -494,48 +562,65 @@ fun RowScope.SuggestionItems(words: SuggestedWords, onClick: (i: Int) -> Unit, o
                 forcePrimary = suggestion == layout.swipePrimaryElement,
                 onClick = { onClick(idx) },
                 onLongClick = { onLongClick(idx) },
-                isEmoji = suggestion in layout.emojiMatches
+                isEmoji = suggestion in layout.emojiMatches,
+                shortcutBadge = if (showShortcutBadges) "${slotIndex + 1}" else null
             )
         } else {
             Spacer(Modifier.weight(1.0f))
         }
     }
+}
 
-    when {
-        layout.isGestureBatch ||
-                (layout.emojiMatches.isEmpty() && layout.presentableSuggestions.size <= 1) ->
-            suggestionItem(layout.presentableSuggestions.firstOrNull())
+@Composable
+fun HardwareKeyboardSuggestionBar(
+    words: SuggestedWords?,
+    suggestionStripListener: SuggestionStripViewListener,
+    onVoiceInputClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier.height(ActionBarHeight)) {
+        ActionSep()
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1.0f),
+            color = actionBarColor()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeKeyboardPadding(),
+                verticalAlignment = CenterVertically
+            ) {
+                if (words != null) {
+                    SuggestionItems(
+                        words = words,
+                        onClick = { suggestionStripListener.pickSuggestionManually(words.getInfo(it)) },
+                        onLongClick = { suggestionStripListener.requestForgetWord(words.getInfo(it)) },
+                        showShortcutBadges = true
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1.0f))
+                }
 
-        layout.autocorrectMatch != null -> {
-            var supplementalSuggestionIndex = 0
-            if(layout.emojiMatches.isEmpty()) {
-                suggestionItem(layout.sortedMatches.getOrNull(supplementalSuggestionIndex++))
-            } else {
-                suggestionItem(layout.emojiMatches[0])
-            }
-            SuggestionSeparator()
-            suggestionItem(layout.autocorrectMatch)
-            SuggestionSeparator()
-
-            if(layout.verbatimWord != null && layout.verbatimWord.mWord != layout.autocorrectMatch.mWord) {
-                suggestionItem(layout.verbatimWord)
-            } else {
-                suggestionItem(layout.sortedMatches.getOrNull(supplementalSuggestionIndex))
+                IconButton(
+                    onClick = onVoiceInputClick,
+                    modifier = Modifier
+                        .width(48.dp)
+                        .fillMaxHeight(),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = LocalKeyboardScheme.current.onBackground
+                    )
+                ) {
+                    Icon(
+                        painter = painterResource(id = VoiceInputAction.icon),
+                        contentDescription = stringResource(VoiceInputAction.name),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
-
-        else -> {
-            var supplementalSuggestionIndex = 1
-            if(layout.emojiMatches.isEmpty()) {
-                suggestionItem(layout.sortedMatches.getOrNull(supplementalSuggestionIndex++))
-            } else {
-                suggestionItem(layout.emojiMatches[0])
-            }
-            SuggestionSeparator()
-            suggestionItem(layout.sortedMatches.getOrNull(0))
-            SuggestionSeparator()
-            suggestionItem(layout.sortedMatches.getOrNull(supplementalSuggestionIndex))
-        }
+        ActionSep(true)
     }
 }
 
