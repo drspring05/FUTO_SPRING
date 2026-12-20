@@ -83,6 +83,8 @@ import org.futo.inputmethod.latin.uix.forceUnlockDatastore
 import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.getSettingBlocking
 import org.futo.inputmethod.latin.uix.getSettingFlow
+import org.futo.inputmethod.event.PhysicalKeyRemap
+import org.futo.inputmethod.latin.uix.settings.pages.PhysicalKeyRemapsSetting
 import org.futo.inputmethod.latin.uix.isDirectBootUnlocked
 import org.futo.inputmethod.latin.uix.safeKeyboardPadding
 import org.futo.inputmethod.latin.uix.setSetting
@@ -466,6 +468,13 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
             }
         }
 
+        physicalKeyRemaps = PhysicalKeyRemap.parse(getSettingBlocking(PhysicalKeyRemapsSetting))
+        launchJob {
+            getSettingFlow(PhysicalKeyRemapsSetting).collect {
+                physicalKeyRemaps = PhysicalKeyRemap.parse(it)
+            }
+        }
+
         launchJob {
             dataStore.data.collect {
                 CrashLoggingApplication.logPreferences(it)
@@ -789,11 +798,74 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         latinIMELegacy.updateFullscreenMode()
     }
 
+    /** User-defined physical key remaps (source key code -> target key code), see [PhysicalKeyRemap] */
+    @Volatile private var physicalKeyRemaps: Map<Int, Int> = emptyMap()
+
+    /** Our own Caps Lock state, used while some key is remapped to Caps Lock */
+    private var remappedCapsLockOn = false
+
+    /** Original key codes of remapped keys that were sent to the app as the remapped key, with that remapped key code */
+    private val forwardedRemappedKeys = HashMap<Int, Int>()
+
+    /** Original key codes of remapped keys consumed by the keyboard itself */
+    private val consumedRemappedKeys = HashSet<Int>()
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        return latinIMELegacy.onKeyDown(keyCode, event) || super.onKeyDown(keyCode, event)
+        val remaps = physicalKeyRemaps
+        if (event == null || remaps.isEmpty()) {
+            return latinIMELegacy.onKeyDown(keyCode, event) || super.onKeyDown(keyCode, event)
+        }
+
+        val mapped = PhysicalKeyRemap.apply(event, remaps, remappedCapsLockOn)
+
+        if (mapped.keyCode == KeyEvent.KEYCODE_CAPS_LOCK && PhysicalKeyRemap.targetsCapsLock(remaps)) {
+            // A key remapped to Caps Lock (or Caps Lock itself while such a rule exists):
+            // toggle our own state and ignore key repeats
+            if (mapped.repeatCount == 0) remappedCapsLockOn = !remappedCapsLockOn
+            consumedRemappedKeys.add(keyCode)
+            return true
+        }
+
+        if (latinIMELegacy.onKeyDown(mapped.keyCode, mapped)) {
+            if (mapped !== event) consumedRemappedKeys.add(keyCode)
+            return true
+        }
+
+        if (mapped !== event) {
+            // The keyboard does not handle this key itself (e.g. Escape, Tab or arrows),
+            // so send the remapped key to the app instead of the original one
+            val connection = currentInputConnection
+            if (connection != null) {
+                connection.sendKeyEvent(mapped)
+                forwardedRemappedKeys[keyCode] = mapped.keyCode
+                return true
+            }
+        }
+
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event == null) {
+            return latinIMELegacy.onKeyUp(keyCode, event) || super.onKeyUp(keyCode, event)
+        }
+
+        val forwardedTarget = forwardedRemappedKeys.remove(keyCode)
+        if (forwardedTarget != null) {
+            currentInputConnection?.sendKeyEvent(
+                KeyEvent(
+                    event.downTime, event.eventTime, event.action, forwardedTarget, event.repeatCount,
+                    event.metaState, event.deviceId, event.scanCode, event.flags, event.source
+                )
+            )
+            return true
+        }
+
+        if (consumedRemappedKeys.remove(keyCode)) {
+            latinIMELegacy.onKeyUp(keyCode, PhysicalKeyRemap.apply(event, physicalKeyRemaps, remappedCapsLockOn))
+            return true
+        }
+
         return latinIMELegacy.onKeyUp(keyCode, event) || super.onKeyUp(keyCode, event)
     }
 

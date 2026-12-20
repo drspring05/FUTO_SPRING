@@ -502,6 +502,21 @@
 
     <string name="keyboard_settings_hide_when_hardware_keyboard_is_connected">Hide when USB keyboard is detected</string>
 
+    <!-- physical key remapping -->
+    <string name="physical_key_remap_title">Remap physical keys</string>
+    <string name="physical_key_remap_subtitle">Change what keys on a connected physical keyboard do, for example Caps Lock to Backspace. The on-screen keyboard is not affected.</string>
+    <string name="physical_key_remap_none">No remapped keys</string>
+    <string name="physical_key_remap_add">Add</string>
+    <string name="physical_key_remap_done">Done</string>
+    <string name="physical_key_remap_cancel">Cancel</string>
+    <string name="physical_key_remap_remove">Remove</string>
+    <string name="physical_key_remap_choose_source">Choose the key to remap</string>
+    <string name="physical_key_remap_choose_target">Choose what %1$s should do</string>
+    <string name="physical_key_remap_search">Search keys</string>
+    <string name="physical_key_remap_detect">Press a key</string>
+    <string name="physical_key_remap_pick_from_list">Pick from list</string>
+    <string name="physical_key_remap_press_key">Press the key on your physical keyboard…</string>
+
     <!-- misc titles -->
     <string name="settings_keyboard_typing_title">Keyboard &amp; Typing</string>
 

@@ -848,7 +848,8 @@ val KeyboardSettingsMenu = UserSettingsMenu(
         userSettingToggleDataStore(
             title = R.string.keyboard_settings_hide_when_hardware_keyboard_is_connected,
             setting = HideKeyboardWhenHardKeyboardConnected
-        )
+        ),
+        PhysicalKeyRemapSetting
     )
 )
 
