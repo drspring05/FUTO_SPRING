@@ -810,6 +810,7 @@ class UixManager(private val latinIME: LatinIME) {
     @Composable
     private fun ActionViewWithHeader(windowImpl: ActionWindow,
                                      needToUseExpandableSuggestionUi: Boolean) {
+        val isHardwareBarMode = latinIME.isHardwareKeyboardBarMode.value
         val heightDiv = if(mainKeyboardHidden.value) {
             1
         } else {
@@ -840,10 +841,14 @@ class UixManager(private val latinIME: LatinIME) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(with(LocalDensity.current) {
-                            currWindowActionWindow.value?.fixedWindowHeight ?: ((latinIME
-                                .getInputViewHeight()
-                                .toFloat() / heightDiv.toFloat()).toDp() +
-                                    if (actionsExpanded) ActionBarHeight else 0.dp)
+                            currWindowActionWindow.value?.fixedWindowHeight ?: if (isHardwareBarMode) {
+                                136.dp
+                            } else {
+                                ((latinIME
+                                    .getInputViewHeight()
+                                    .toFloat() / heightDiv.toFloat()).toDp() +
+                                        if (actionsExpanded) ActionBarHeight else 0.dp)
+                            }
                         })
                         .safeKeyboardPadding()
                 ) {
