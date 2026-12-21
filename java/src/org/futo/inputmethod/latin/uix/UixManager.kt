@@ -684,7 +684,7 @@ class UixManager(private val latinIME: LatinIME) {
         if(expandableSuggestionCfg.value.useExpandableUi) return false
         if(inlineSuggestions.value.isNotEmpty() && !inlineStuffHiddenByTyping.value) return false
         if(quickClipState.value != null && !inlineStuffHiddenByTyping.value) return false
-        if(latinIME.imeManager.isImeLoading()) return false
+        if(latinIME.imeManager.isImeLoadingNow()) return false
 
         if(!hardwareBarMode.value) {
             if(!latinIME.getSetting(ActionBarDisplayedSetting)) return false

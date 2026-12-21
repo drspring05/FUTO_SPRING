@@ -59,7 +59,10 @@ class IMEManager(
     private val imes: MutableMap<IMEKind, IMEInterface> = mutableMapOf()
     private var activeIme by mutableStateOf<IMEInterface?>(null)
 
-    @Composable fun isImeLoading(): Boolean = activeIme?.getLoadingState()?.value == true
+    @Composable fun isImeLoading(): Boolean = isImeLoadingNow()
+
+    /** Non-composable variant, for use outside of composition (e.g. key event handling) */
+    fun isImeLoadingNow(): Boolean = activeIme?.getLoadingState()?.value == true
 
     private fun getActiveIMEKind(settingsValues: SettingsValues): IMEKind =
         when(settingsValues.mLocale.language) {
