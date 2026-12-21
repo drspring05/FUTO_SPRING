@@ -118,6 +118,7 @@ import org.futo.inputmethod.latin.RichInputMethodManager
 import org.futo.inputmethod.latin.SuggestedWords
 import org.futo.inputmethod.latin.SuggestedWords.SuggestedWordInfo
 import org.futo.inputmethod.latin.SupportsNavbarExtension
+import org.futo.inputmethod.latin.DisplayTop4Setting
 import org.futo.inputmethod.latin.common.Constants
 import org.futo.inputmethod.latin.settings.Settings
 import org.futo.inputmethod.latin.suggestions.SuggestionStripViewListener
@@ -128,6 +129,7 @@ import org.futo.inputmethod.latin.uix.actions.BugViewerAction
 import org.futo.inputmethod.latin.uix.actions.BugViewerState
 import org.futo.inputmethod.latin.uix.actions.KeyboardModeAction
 import org.futo.inputmethod.latin.uix.actions.PersistentEmojiState
+import org.futo.inputmethod.latin.uix.actions.VoiceInputAction
 import org.futo.inputmethod.latin.uix.actions.keyCode
 import org.futo.inputmethod.latin.uix.actions.keyCodeAlt
 import org.futo.inputmethod.latin.uix.resizing.KeyboardResizers
@@ -650,7 +652,56 @@ class UixManager(private val latinIME: LatinIME) {
     val touchableHeight: Int
         get() = measuredTouchableHeight
 
-    val isMainKeyboardHidden get() = mainKeyboardHidden.value
+    /**
+     * True when a physical keyboard is connected, "hide keyboard" is on, and the user opted into
+     * the compact suggestion + voice bar. In this mode the on-screen keyboard is kept hidden and
+     * only [HardwareKeyboardBar] is shown.
+     */
+    val hardwareBarMode = mutableStateOf(false)
+
+    fun refreshHardwareBarMode() {
+        val active = latinIME.isHardwareBarModeActive()
+        if(hardwareBarMode.value == active) return
+        hardwareBarMode.value = active
+        if(!active) {
+            // The main keyboard was kept hidden, so it may have a pending recreation
+            latinIME.onKeyboardShown()
+        }
+    }
+
+    val isMainKeyboardHidden get() = mainKeyboardHidden.value || hardwareBarMode.value
+
+    /**
+     * Picks the Nth (0-based, left to right) suggestion currently shown in the suggestion strip.
+     * Returns false if no such suggestion is visible, so the key event can be passed through.
+     */
+    fun pickSuggestionByNumber(index: Int): Boolean {
+        val words = suggestedWords.value ?: return false
+        if(words.isEmpty) return false
+        if(!shouldShowSuggestionStrip.value) return false
+        if(currWindowActionWindow.value != null) return false
+        if(currentNotice.value != null) return false
+        if(expandableSuggestionCfg.value.useExpandableUi) return false
+        if(inlineSuggestions.value.isNotEmpty() && !inlineStuffHiddenByTyping.value) return false
+        if(quickClipState.value != null && !inlineStuffHiddenByTyping.value) return false
+        if(latinIME.imeManager.isImeLoading()) return false
+
+        if(!hardwareBarMode.value) {
+            if(!latinIME.getSetting(ActionBarDisplayedSetting)) return false
+            if(isActionsExpanded.value && latinIME.getSetting(OldStyleActionsBar)) return false
+        }
+
+        val layout = makeSuggestionLayout(
+            words = words,
+            blacklist = null,
+            swipeTailRemovePrimarySuggestion = latinIME.getSetting(DisplayTop4Setting)
+        )
+        val slot = visibleSuggestionSlots(layout).getOrNull(index) ?: return false
+        if(slot.mWord == null) return false
+
+        suggestionStripListener.pickSuggestionManually(slot)
+        return true
+    }
 
     private fun onActionActivatedInternal(rawAction: Action, skipOverride: Boolean = false) {
         resizers.hideResizer()
@@ -838,8 +889,10 @@ class UixManager(private val latinIME: LatinIME) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(with(LocalDensity.current) {
-                            currWindowActionWindow.value?.fixedWindowHeight ?: ((latinIME
-                                .getInputViewHeight()
+                            currWindowActionWindow.value?.fixedWindowHeight ?: (((
+                                    // The main keyboard is never measured in hardware bar mode
+                                    if(hardwareBarMode.value) latinIME.size.value?.height ?: latinIME.getInputViewHeight()
+                                    else latinIME.getInputViewHeight())
                                 .toFloat() / heightDiv.toFloat()).toDp() +
                                     if (actionsExpanded) ActionBarHeight else 0.dp)
                         })
@@ -1232,7 +1285,11 @@ class UixManager(private val latinIME: LatinIME) {
 
     @Composable
     fun KeyboardWindowSelector(content: @Composable BoxScope.(actionBarGap: Dp) -> Unit) {
-        val size = latinIME.size.value
+        val rawSize = latinIME.size.value
+        // In hardware bar mode always use a plain full-width window (no floating/one-handed)
+        val size = if(hardwareBarMode.value && rawSize != null) {
+            RegularKeyboardSize(latinIME.getViewWidth(), rawSize.height, Rect())
+        } else rawSize
         when(size) {
             is FloatingKeyboardSize -> FloatingKeyboardWindow(size, content)
 
@@ -1298,12 +1355,27 @@ class UixManager(private val latinIME: LatinIME) {
                             needToUseExpandableSuggestionUi
                         )
 
+                        hardwareBarMode.value -> {
+                            val view = LocalView.current
+                            HardwareKeyboardBar(
+                                words = if(shouldShowSuggestionStrip.value) suggestedWords.value else null,
+                                suggestionStripListener = suggestionStripListener,
+                                onVoiceInput = {
+                                    keyboardManagerForAction.performHapticAndAudioFeedback(
+                                        Constants.CODE_TAB,
+                                        view
+                                    )
+                                    onActionActivated(VoiceInputAction)
+                                }
+                            )
+                        }
+
                         else -> MainKeyboardViewWithActionBar(
                             needToUseExpandableSuggestionUi
                         )
                     }
 
-                    if(!needToUseExpandableSuggestionUi) {
+                    if(!needToUseExpandableSuggestionUi && !hardwareBarMode.value) {
                         Spacer(modifier = Modifier.height(gap))
                     }
 
@@ -1345,10 +1417,10 @@ class UixManager(private val latinIME: LatinIME) {
                                 }
                             }
                             .absoluteOffset { IntOffset(0, keyboardViewOffset.intValue) },
-                            hidden = mainKeyboardHidden.value)
+                            hidden = mainKeyboardHidden.value || hardwareBarMode.value)
                     }
 
-                    if(latinIME.size.value !is FloatingKeyboardSize) {
+                    if(latinIME.size.value !is FloatingKeyboardSize || hardwareBarMode.value) {
                         Spacer(Modifier.height(navBarHeight()))
                     }
                 }

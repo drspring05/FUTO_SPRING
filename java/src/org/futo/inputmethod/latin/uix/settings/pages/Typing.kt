@@ -84,8 +84,11 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.delay
 import org.futo.inputmethod.accessibility.AccessibilityUtils
 import org.futo.inputmethod.engine.IMESettingsMenu
+import org.futo.inputmethod.latin.AltNumberPicksSuggestion
 import org.futo.inputmethod.latin.HideKeyboardWhenHardKeyboardConnected
+import org.futo.inputmethod.latin.ShowBarWhenHardKeyboardHidden
 import org.futo.inputmethod.latin.R
+import org.futo.inputmethod.latin.uix.settings.useDataStoreValue
 import org.futo.inputmethod.latin.settings.LongPressKey
 import org.futo.inputmethod.latin.settings.LongPressKeyLayoutSetting
 import org.futo.inputmethod.latin.settings.Settings
@@ -848,6 +851,17 @@ val KeyboardSettingsMenu = UserSettingsMenu(
         userSettingToggleDataStore(
             title = R.string.keyboard_settings_hide_when_hardware_keyboard_is_connected,
             setting = HideKeyboardWhenHardKeyboardConnected
+        ),
+        userSettingToggleDataStore(
+            title = R.string.keyboard_settings_show_bar_when_hardware_keyboard_hidden,
+            subtitle = R.string.keyboard_settings_show_bar_when_hardware_keyboard_hidden_subtitle,
+            setting = ShowBarWhenHardKeyboardHidden,
+            disabled = { !useDataStoreValue(HideKeyboardWhenHardKeyboardConnected) }
+        ),
+        userSettingToggleDataStore(
+            title = R.string.keyboard_settings_alt_number_picks_suggestion,
+            subtitle = R.string.keyboard_settings_alt_number_picks_suggestion_subtitle,
+            setting = AltNumberPicksSuggestion
         )
     )
 )

@@ -899,6 +899,18 @@ public class LatinIMELegacy implements KeyboardActionListener,
         return newDecoder;
     }
 
+    /**
+     * Tells the Emoji-Alt detector about a key press that was handled elsewhere (e.g. Alt+1 picking
+     * a suggestion), so that it treats the Alt press as part of a combination.
+     */
+    public void notifyHardwareKeyConsumed(final KeyEvent keyEvent) {
+        if (mEmojiAltPhysicalKeyDetector == null) {
+            mEmojiAltPhysicalKeyDetector = new EmojiAltPhysicalKeyDetector(
+                    mInputMethodService.getApplicationContext().getResources());
+        }
+        mEmojiAltPhysicalKeyDetector.onKeyDown(keyEvent);
+    }
+
     // Hooks for hardware keyboard
     public boolean onKeyDown(final int keyCode, final KeyEvent keyEvent) {
         if (mEmojiAltPhysicalKeyDetector == null) {

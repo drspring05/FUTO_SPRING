@@ -539,6 +539,46 @@ fun RowScope.SuggestionItems(words: SuggestedWords, onClick: (i: Int) -> Unit, o
     }
 }
 
+/**
+ * The suggestions currently displayed by [SuggestionItems], in left-to-right order. Empty slots
+ * are null so that the index matches the position on screen (used for the Alt+1/2/3 shortcuts).
+ *
+ * NOTE: this must mirror the `when` in [SuggestionItems].
+ */
+fun visibleSuggestionSlots(layout: SuggestionLayout): List<SuggestedWordInfo?> = when {
+    layout.isGestureBatch ||
+            (layout.emojiMatches.isEmpty() && layout.presentableSuggestions.size <= 1) ->
+        listOf(layout.presentableSuggestions.firstOrNull())
+
+    layout.autocorrectMatch != null -> {
+        var supplementalSuggestionIndex = 0
+        val first = if(layout.emojiMatches.isEmpty()) {
+            layout.sortedMatches.getOrNull(supplementalSuggestionIndex++)
+        } else {
+            layout.emojiMatches[0]
+        }
+
+        val third = if(layout.verbatimWord != null && layout.verbatimWord.mWord != layout.autocorrectMatch.mWord) {
+            layout.verbatimWord
+        } else {
+            layout.sortedMatches.getOrNull(supplementalSuggestionIndex)
+        }
+
+        listOf(first, layout.autocorrectMatch, third)
+    }
+
+    else -> {
+        var supplementalSuggestionIndex = 1
+        val first = if(layout.emojiMatches.isEmpty()) {
+            layout.sortedMatches.getOrNull(supplementalSuggestionIndex++)
+        } else {
+            layout.emojiMatches[0]
+        }
+
+        listOf(first, layout.sortedMatches.getOrNull(0), layout.sortedMatches.getOrNull(supplementalSuggestionIndex))
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LazyItemScope.ActionItem(idx: Int, action: Action, onSelect: (Action) -> Unit, onLongSelect: (Action) -> Unit) {
@@ -1056,6 +1096,61 @@ fun CollapsibleSuggestionsBar(
 }
 
 
+
+
+/**
+ * Compact bar shown instead of the full keyboard when a physical keyboard is connected, and the
+ * user has enabled "Hide when USB keyboard is detected" + "Show suggestion bar". Shows the
+ * suggestions and a voice input button.
+ */
+@Composable
+fun HardwareKeyboardBar(
+    words: SuggestedWords?,
+    suggestionStripListener: SuggestionStripViewListener,
+    onVoiceInput: () -> Unit,
+    onSuggestionPicked: () -> Unit = {},
+) {
+    Column(Modifier
+        .height(ActionBarHeight)
+        .semantics {
+            testTag = "HardwareKeyboardBar"
+            testTagsAsResourceId = true
+        }) {
+        ActionSep()
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1.0f), color = actionBarColor()
+        ) {
+            Row(Modifier.safeKeyboardPadding()) {
+                if (words != null) {
+                    SuggestionItems(
+                        words,
+                        onClick = {
+                            suggestionStripListener.pickSuggestionManually(words.getInfo(it))
+                            onSuggestionPicked()
+                        },
+                        onLongClick = { suggestionStripListener.requestForgetWord(words.getInfo(it)) })
+                } else {
+                    Spacer(modifier = Modifier.weight(1.0f))
+                }
+
+                IconButton(
+                    onClick = onVoiceInput,
+                    modifier = Modifier
+                        .width(42.dp)
+                        .fillMaxHeight(),
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = LocalKeyboardScheme.current.onBackground)
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.mic_fill),
+                        contentDescription = stringResource(R.string.action_voice_input_title)
+                    )
+                }
+            }
+        }
+    }
+}
 
 
 /* ---- Previews ---- */

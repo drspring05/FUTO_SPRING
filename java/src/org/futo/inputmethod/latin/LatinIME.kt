@@ -119,6 +119,21 @@ val HideKeyboardWhenHardKeyboardConnected = SettingsKey(
     false
 )
 
+/**
+ * When a physical keyboard is connected and [HideKeyboardWhenHardKeyboardConnected] is on, show a
+ * small bar with suggestions and a voice input button instead of hiding the IME entirely.
+ */
+val ShowBarWhenHardKeyboardHidden = SettingsKey(
+    booleanPreferencesKey("showBarWhenHardKeyboardHidden"),
+    false
+)
+
+/** Alt+1 / Alt+2 / Alt+3 selects the 1st / 2nd / 3rd shown suggestion. */
+val AltNumberPicksSuggestion = SettingsKey(
+    booleanPreferencesKey("altNumberPicksSuggestion"),
+    true
+)
+
 private class UnlockedBroadcastReceiver(val onDeviceUnlocked: () -> Unit) : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
@@ -527,6 +542,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         updateNavigationBarVisibility()
         latinIMELegacy.onConfigurationChanged(newConfig)
         super.onConfigurationChanged(newConfig)
+        uixManager.refreshHardwareBarMode()
         uixManager.updateLocaleOnCfgChanged()
     }
 
@@ -626,6 +642,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        uixManager.refreshHardwareBarMode()
         onSizeMaybeUpdated()
         imeManager.onStartInput()
         latinIMELegacy.onStartInputView(info, restarting)
@@ -726,9 +743,10 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
 
         val viewHeight = composeView!!.height
         val size = size.value ?: return
+        val barMode = uixManager.hardwareBarMode.value
         latinIMELegacy.setInsets(outInsets!!.apply {
-            when(size) {
-                is FloatingKeyboardSize -> {
+            when {
+                size is FloatingKeyboardSize && !barMode -> {
                     val bottomInset = getNavigationBarBottomInset(composeView!!)
                     val height = uixManager.touchableHeight
 
@@ -777,7 +795,14 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         return latinIMELegacy.onEvaluateInputViewShown()
                 || super.onEvaluateInputViewShown()
                 || !getSetting(HideKeyboardWhenHardKeyboardConnected)
+                || getSetting(ShowBarWhenHardKeyboardHidden)
     }
+
+    /** True if only the compact suggestion/voice bar should be shown instead of the keyboard. */
+    fun isHardwareBarModeActive(): Boolean =
+        getSetting(HideKeyboardWhenHardKeyboardConnected)
+                && getSetting(ShowBarWhenHardKeyboardHidden)
+                && Settings.readHasHardwareKeyboard(resources.configuration)
 
     override fun onEvaluateFullscreenMode(): Boolean {
         // TODO: Revisit fullscreen mode
@@ -789,11 +814,27 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         latinIMELegacy.updateFullscreenMode()
     }
 
+    // Digit keys whose key-down was consumed as an Alt+N suggestion pick; their key-up is swallowed too
+    private val swallowedAltDigitKeys = HashSet<Int>()
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if(event != null
+            && event.isAltPressed
+            && keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_3
+            && event.repeatCount == 0
+            && getSetting(AltNumberPicksSuggestion)
+            && uixManager.pickSuggestionByNumber(keyCode - KeyEvent.KEYCODE_1)
+        ) {
+            swallowedAltDigitKeys.add(keyCode)
+            // Stops a lone Alt release from triggering the Alt-tap emoji/symbols shortcut
+            latinIMELegacy.notifyHardwareKeyConsumed(event)
+            return true
+        }
         return latinIMELegacy.onKeyDown(keyCode, event) || super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if(swallowedAltDigitKeys.remove(keyCode)) return true
         return latinIMELegacy.onKeyUp(keyCode, event) || super.onKeyUp(keyCode, event)
     }
 
